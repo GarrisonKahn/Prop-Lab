@@ -44,7 +44,7 @@
   .sport.soon { opacity: 0.5; cursor: default; }
   .updated { margin-left: auto; color: #9fb0cc; font-size: 12px; }
 
-  main { max-width: 1400px; margin: 0 auto; padding: 20px 28px 40px; }
+  main { max-width: 1640px; margin: 0 auto; padding: 20px 28px 40px; }
 
   .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
   .tab {
@@ -108,7 +108,7 @@
   .rate.none { color: var(--muted); }
   .num { font-variant-numeric: tabular-nums; }
 
-  .spark { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 34px; width: 150px; }
+  .spark { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 34px; width: 120px; }
   .spark .bar { flex: 1; border-radius: 2px 2px 0 0; min-height: 2px; }
   .spark .bar.hit { background: var(--hit); }
   .spark .bar.miss { background: var(--miss); }
@@ -127,7 +127,7 @@
   .empty { padding: 40px; text-align: center; color: var(--muted); }
 
   footer {
-    max-width: 1400px; margin: 0 auto; padding: 0 28px 30px; color: var(--muted); font-size: 12px;
+    max-width: 1640px; margin: 0 auto; padding: 0 28px 30px; color: var(--muted); font-size: 12px;
   }
   footer a { color: var(--muted); }
 
@@ -153,7 +153,7 @@
   .caret { color: var(--muted); font-size: 10px; margin-right: 4px; display: inline-block; transition: transform .15s; }
   tr.open .caret { transform: rotate(90deg); }
   tr.detail > td { background: #14171c; padding: 16px 20px 20px; white-space: normal; }
-  .detail-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(420px, 1.4fr); gap: 24px; }
+  .detail-grid { position: sticky; left: 0; max-width: min(1560px, calc(100vw - 100px)); display: grid; grid-template-columns: minmax(280px, 1fr) minmax(420px, 1.4fr); gap: 24px; }
   .detail h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
   .detail .sub { color: var(--muted); font-size: 12px; margin: -4px 0 10px; }
   .log { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -181,6 +181,15 @@
   .book.top { border-color: var(--accent); }
   .book b { display: block; font-size: 13px; }
   .book span { color: var(--muted); }
+  .proj { font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .edge { font-size: 11px; font-weight: 700; }
+  .edge.pos { color: #56d364; }
+  .edge.neg { color: #ff7b72; }
+  .breakdown { margin: 0 0 16px; padding: 0; list-style: none; font-size: 12px; }
+  .breakdown li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+  .breakdown li:last-child { border-bottom: none; font-weight: 700; }
+  .breakdown .f-up { color: #56d364; }
+  .breakdown .f-down { color: #ff7b72; }
   label.chk { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
   @media (max-width: 1000px) { .detail-grid { grid-template-columns: 1fr; } }
 </style>
@@ -204,11 +213,18 @@
     <select id="game"><option value="">All games</option></select>
     <select id="team"><option value="">All teams</option></select>
     <select id="pos"><option value="">All positions</option></select>
+    <select id="window" title="Which games the Hit % column uses">
+      <option value="l5">Hit %: Last 5</option>
+      <option value="l10" selected>Hit %: Last 10</option>
+      <option value="season">Hit %: Season</option>
+      <option value="home">Hit %: Home games</option>
+      <option value="away">Hit %: Away games</option>
+    </select>
     <select id="min">
-      <option value="0">Any L10 hit rate</option>
-      <option value="60">L10 ≥ 60%</option>
-      <option value="70">L10 ≥ 70%</option>
-      <option value="80">L10 ≥ 80%</option>
+      <option value="0">Any hit %</option>
+      <option value="60">Hit % ≥ 60%</option>
+      <option value="70">Hit % ≥ 70%</option>
+      <option value="80">Hit % ≥ 80%</option>
     </select>
     <div class="toggle" id="side">
       <button data-side="over" class="active">Over</button>
@@ -224,22 +240,21 @@
         <tr>
           <th data-sort="name">Player</th>
           <th data-sort="line">Line</th>
+          <th data-sort="edge" title="Projected stat, and how far it is from the line in the direction of your pick">Proj</th>
           <th data-sort="matchup" title="Next opponent, and how that defense ranks against this position (32nd = gives up the most)">Matchup</th>
           <th data-sort="kickoff">Game</th>
-          <th data-sort="l5">L5</th>
-          <th data-sort="l10">L10</th>
-          <th data-sort="season">Season</th>
-          <th data-sort="home">Home</th>
-          <th data-sort="away">Away</th>
+          <th data-sort="hit" id="hit-h" title="Hover a cell to see every time window">Hit % · L10</th>
           <th data-sort="avg">Avg</th>
           <th class="nosort">Last 10 games</th>
         </tr>
       </thead>
-      <tbody id="rows"><tr><td colspan="11" class="empty">Loading data…</td></tr></tbody>
+      <tbody id="rows"><tr><td colspan="8" class="empty">Loading data…</td></tr></tbody>
     </table>
   </div>
 
   <p class="note">
+    <b>Proj</b> combines recent form, the matchup, injured teammates and weather into one number; click the Proj header to sort by the biggest edge.
+    Pick which games the <b>Hit %</b> uses from the dropdown (hover a Hit % to see them all).
     <b>Click any player</b> to see his full game log and how he does with and without each teammate.
     Matchup = next opponent and how that defense ranks against the position for this stat
     (1st = allows the least, 32nd = the most). Green = good for your pick, red = tough.
@@ -264,7 +279,8 @@ const state = {
   data: null,
   prop: null,
   side: "over",
-  sortKey: "l10",
+  sortKey: "hit",
+  window: "l10",     // which games the Hit % column uses
   sortAsc: false,
   customLines: {},   // "prop|playerId" -> number
   open: null,        // id of the expanded player
@@ -340,6 +356,95 @@ function buildRow(player, key) {
     avg: mean(values),
     matchup: findMatchup(player, key),
   };
+}
+
+// ---------- projection ----------
+// Simple, transparent model: recent form x matchup x teammates out x weather.
+const PASS_CATCH = new Set(["pass_yds", "pass_tds", "completions", "pass_att", "receptions", "rec_yds"]);
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const leagueAvgCache = {};
+function leagueAvg(pos, key) {
+  const k = pos + "|" + key;
+  if (!(k in leagueAvgCache)) {
+    const vals = Object.values(state.data.defense || {}).map(d => d?.[pos]?.[key]?.avg).filter(v => v != null);
+    leagueAvgCache[k] = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  }
+  return leagueAvgCache[k];
+}
+const impliedProb = (price) => price == null ? null : price > 0 ? 100 / (price + 100) : -price / (-price + 100);
+
+function projection(row) {
+  const p = row.player, key = row.key, isTD = key === "anytime_td";
+  const games = row.games;
+  if (games.length < 3) return null;
+  const metric = (gs) => isTD ? gs.filter(g => g.value > 0).length / gs.length : mean(gs.map(g => g.value));
+  const seasonV = metric(games), l5V = metric(games.slice(-5));
+  const base = games.length >= 5 ? 0.6 * l5V + 0.4 * seasonV : seasonV;
+  const fmt = (v) => isTD ? Math.round(v * 100) + "%" : (Math.round(v * 10) / 10);
+  const parts = [{ label: `Recent form (60% last 5: ${fmt(l5V)}, 40% season: ${fmt(seasonV)})`, value: fmt(base) }];
+  let factor = 1;
+  const apply = (label, f) => { if (Math.abs(f - 1) >= 0.005) { factor *= f; parts.push({ label, f }); } };
+
+  // matchup: what this defense allows vs. league average (counted at half strength)
+  const m = row.matchup, la = leagueAvg(p.position, key);
+  if (m?.avg != null && la) apply(`vs ${m.opp} defense (${ordinal(m.rank)} vs ${p.position}s)`, clamp(1 + 0.5 * (m.avg / la - 1), 0.85, 1.15));
+
+  // teammates who are out now: use how he did without them (half strength)
+  const last5 = new Set(games.slice(-5).map(g => g.week));
+  for (const [id, t] of Object.entries(state.data.teams?.[p.team] || {})) {
+    if (id === p.id || !isOut(t.inj)) continue;
+    const weeks = new Set(t.w);
+    const without = games.filter(g => !weeks.has(g.week)), withG = games.filter(g => weeks.has(g.week));
+    const missedRecent = [...last5].filter(w => !weeks.has(w)).length;
+    if (without.length < 2 || !withG.length || missedRecent >= 3) continue;   // too few games, or already in recent form
+    const a = metric(without), b = metric(withG);
+    if (b > 0) apply(`${t.n} out (${without.length} games without him)`, clamp(1 + 0.5 * (a / b - 1), 0.85, 1.25));
+  }
+
+  // weather: wind and heavy rain hurt passing and catching
+  const w = p.next?.weather;
+  if (w && !w.indoors && PASS_CATCH.has(key)) {
+    if (w.wind >= 20) apply(`Wind ${w.wind} mph`, 0.88);
+    else if (w.wind >= 15) apply(`Wind ${w.wind} mph`, 0.93);
+    if (w.rain >= 70) apply(`Rain ${w.rain}%`, 0.97);
+  }
+
+  factor = clamp(factor, 0.75, 1.35);
+  let value = base * factor;
+  if (isTD) value = clamp(value, 0.02, 0.9);
+  // edge in the direction of the current pick
+  let edge;
+  if (isTD) {
+    const b = state.side === "over" ? row.book?.best_over : row.book?.best_under;
+    const implied = impliedProb(b?.price) ?? 0.5;
+    edge = state.side === "over" ? value - implied : (1 - value) - implied;
+  } else {
+    edge = state.side === "over" ? value - row.line : row.line - value;
+  }
+  parts.push({ label: "Projection", value: fmt(value) });
+  return { value, edge, isTD, parts, fmt };
+}
+
+function projCell(row) {
+  const pr = row.proj;
+  if (isOut(row.player.injury)) return `<span class="inj out">OUT</span>`;
+  if (!pr) return `<span class="muted">–</span>`;
+  const e = pr.isTD ? Math.round(pr.edge * 100) + "%" : Math.round(pr.edge * 10) / 10;
+  const cls = pr.edge > 0 ? "pos" : pr.edge < 0 ? "neg" : "";
+  const sign = pr.edge > 0 ? "+" : "";
+  const tip = pr.isTD ? "Projected chance to score, and edge vs. the sportsbook's implied odds" : "Projected stat and difference from the line";
+  return `<div title="${tip}"><div class="proj">${pr.fmt(pr.value)}</div><div class="edge ${cls}">${sign}${e} edge</div></div>`;
+}
+
+function breakdownHtml(row) {
+  const pr = row.proj;
+  if (!pr) return "";
+  const items = pr.parts.map(x => x.f
+    ? `<li><span>${esc(x.label)}</span><span class="${x.f > 1 ? "f-up" : "f-down"}">×${x.f.toFixed(2)}</span></li>`
+    : `<li><span>${esc(x.label)}</span><span>${x.value}</span></li>`).join("");
+  return `<h4>How the projection is built</h4>
+    <p class="sub">A simple model, not a guarantee. Edge = ${pr.isTD ? "projected chance minus the book's implied chance" : "projection vs. the line"} for your ${state.side}.</p>
+    <ul class="breakdown">${items}</ul>`;
 }
 
 // ---------- injuries ----------
@@ -430,6 +535,12 @@ function rateCell(rate) {
   return `<span class="rate ${cls}">${rate.pct.toFixed(0)}%<small>${rate.hits}/${rate.games}</small></span>`;
 }
 
+const WINDOW_NAMES = { l5: "Last 5", l10: "Last 10", season: "Season", home: "Home", away: "Away" };
+function allWindows(r) {
+  return Object.entries(WINDOW_NAMES).map(([k, name]) =>
+    `${name}: ${r[k] ? `${r[k].pct.toFixed(0)}% (${r[k].hits}/${r[k].games})` : "–"}`).join("\n");
+}
+
 function sparkline(row) {
   const games = row.games.slice(-10);
   const vals = games.map(g => g.value);
@@ -449,6 +560,8 @@ function sortValue(row, key) {
     case "line": return row.line;
     case "avg": return row.avg ?? -1;
     case "matchup": return row.matchup?.rank ?? -1;
+    case "hit": { const r = row[state.window]; return r ? r.pct + r.games / 1000 : -1; }
+    case "edge": return row.proj ? (row.proj.isTD ? row.proj.edge * 100 / 3 : row.proj.edge / Math.max(1, row.line) * 100) : -999;
     case "kickoff": return row.player.next ? -Date.parse(row.player.next.date + "T" + (row.player.next.time || "13:00")) : -Infinity;
     default: {
       const r = row[key];
@@ -527,7 +640,7 @@ function detailHtml(row) {
          <th>${sideWord} % with</th><th>Avg with</th></tr></thead><tbody>${rows}</tbody></table>`
     : `<p class="muted">No teammate data yet.</p>`;
 
-  return `<tr class="detail"><td colspan="11"><div class="detail-grid">
+  return `<tr class="detail"><td colspan="8"><div class="detail-grid">
     <div>
       ${booksHtml(row)}
       <h4>${esc(p.name)}: ${esc(row.prop.label)} game log</h4>
@@ -535,6 +648,7 @@ function detailHtml(row) {
       <div class="log">${log}</div>
     </div>
     <div>
+      ${breakdownHtml(row)}
       <h4>With / without teammates</h4>
       <p class="sub">How ${esc(p.name.split(" ").slice(-1)[0])} did in games each teammate missed vs. played.
         Injured teammates are listed first. Small samples (1–2 games) can be misleading.</p>
@@ -560,7 +674,8 @@ function render() {
     .filter(p => !pos || p.position === pos)
     .filter(p => !$("hasline").checked || bookLine(p, key))
     .map(p => buildRow(p, key))
-    .filter(r => !min || (r.l10 && r.l10.pct >= min));
+    .filter(r => !min || (r[state.window] && r[state.window].pct >= min));
+  rows.forEach(r => { r.proj = projection(r); });
 
   rows.sort((a, b) => {
     const va = sortValue(a, state.sortKey), vb = sortValue(b, state.sortKey);
@@ -575,7 +690,7 @@ function render() {
   });
 
   if (!rows.length) {
-    $("rows").innerHTML = `<tr><td colspan="11" class="empty">No players match these filters.</td></tr>`;
+    $("rows").innerHTML = `<tr><td colspan="8" class="empty">No players match these filters.</td></tr>`;
     return;
   }
 
@@ -589,13 +704,10 @@ function render() {
       <td><div class="player"><span class="caret">▶</span>${img}<div><div class="pname">${esc(p.name)}${injuryTag(p.injury)}</div>
         <div class="pmeta">${esc(p.position)} · ${esc(p.team)} · ${p.log.length} GP</div></div></div></td>
       <td>${lineCell(r)}</td>
+      <td>${projCell(r)}</td>
       <td>${matchupCell(r)}</td>
       <td>${gameCell(r)}</td>
-      <td>${rateCell(r.l5)}</td>
-      <td>${rateCell(r.l10)}</td>
-      <td>${rateCell(r.season)}</td>
-      <td>${rateCell(r.home)}</td>
-      <td>${rateCell(r.away)}</td>
+      <td title="${esc(allWindows(r))}">${rateCell(r[state.window])}</td>
       <td class="num">${r.avg ?? "–"}</td>
       <td>${sparkline(r)}</td>
     </tr>${open ? detailHtml(r) : ""}`;
@@ -676,6 +788,11 @@ document.querySelector("thead").addEventListener("click", e => {
 });
 
 ["search", "game", "team", "pos", "min", "hasline"].forEach(id => $(id).addEventListener("input", render));
+$("window").addEventListener("input", () => {
+  state.window = $("window").value;
+  $("hit-h").textContent = "Hit % · " + { l5: "L5", l10: "L10", season: "Season", home: "Home", away: "Away" }[state.window];
+  render();
+});
 
 $("rows").addEventListener("change", e => {
   const input = e.target.closest(".line-input");
@@ -714,7 +831,7 @@ fetch(DATA_URL, { cache: "no-cache" })
   })
   .catch(err => {
     $("updated").textContent = "";
-    $("rows").innerHTML = `<tr><td colspan="11" class="empty">Couldn't load ${DATA_URL} (${esc(err.message)}).</td></tr>`;
+    $("rows").innerHTML = `<tr><td colspan="8" class="empty">Couldn't load ${DATA_URL} (${esc(err.message)}).</td></tr>`;
   });
 </script>
 </body>
