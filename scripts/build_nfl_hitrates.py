@@ -171,7 +171,7 @@ def main() -> int:
 
     data = build(stats, sched, season)
     OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT_FILE.write_text(json.dumps(data, indent=1, default=str))
+    OUTPUT_FILE.write_text(json.dumps(data, separators=(",", ":"), default=str))
     print(f"Wrote {len(data['players'])} players through week {data['through_week']} -> {OUTPUT_FILE}")
     return 0
 
