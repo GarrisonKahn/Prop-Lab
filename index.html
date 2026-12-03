@@ -6,18 +6,20 @@
 <title>Prop Lab | NFL Player Prop Hit Rates</title>
 <style>
   :root {
-    --bg: #0d1117;
-    --panel: #161b22;
-    --panel-2: #1c232d;
-    --border: #2a323d;
-    --text: #e6edf3;
-    --muted: #8b97a6;
-    --accent: #3fb950;
+    --bg: #111317;        /* charcoal page background */
+    --header: #13203a;    /* deep navy header bar */
+    --panel: #181b21;     /* cards and table */
+    --panel-2: #20242c;   /* hover rows */
+    --border: #2b3039;
+    --text: #e8ebf0;
+    --muted: #8a93a3;
+    --accent: #4a86ff;    /* navy-blue highlight (tabs, logo, buttons) */
+    --accent-strong: #2f6bff;
     --hit: #2ea043;
     --hit-bg: rgba(46, 160, 67, 0.16);
     --miss: #f85149;
     --miss-bg: rgba(248, 81, 73, 0.14);
-    --mid-bg: rgba(139, 151, 166, 0.10);
+    --mid-bg: rgba(138, 147, 163, 0.10);
     --line: #d29922;
   }
   * { box-sizing: border-box; }
@@ -29,18 +31,18 @@
   }
   header {
     display: flex; align-items: center; gap: 24px; flex-wrap: wrap;
-    padding: 14px 28px; border-bottom: 1px solid var(--border); background: var(--panel);
+    padding: 14px 28px; border-bottom: 1px solid #22345a; background: var(--header);
   }
   .logo { font-size: 20px; font-weight: 800; letter-spacing: -0.3px; }
   .logo span { color: var(--accent); }
   .sports { display: flex; gap: 6px; }
   .sport {
-    padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border);
+    padding: 6px 14px; border-radius: 999px; border: 1px solid #2c4170;
     color: var(--muted); font-weight: 600; font-size: 13px; background: none;
   }
-  .sport.active { background: var(--accent); border-color: var(--accent); color: #04110a; }
+  .sport.active { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
   .sport.soon { opacity: 0.5; cursor: default; }
-  .updated { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .updated { margin-left: auto; color: #9fb0cc; font-size: 12px; }
 
   main { max-width: 1400px; margin: 0 auto; padding: 20px 28px 40px; }
 
@@ -353,7 +355,10 @@ function renderTabs() {
       labels[k] = v.label;
     }
   }
-  const keys = Object.keys(labels);
+  const ORDER = ["pass_yds", "pass_tds", "completions", "pass_att", "rush_yds", "rush_att",
+                 "receptions", "rec_yds", "rush_rec_yds", "anytime_td"];
+  const keys = Object.keys(labels).sort((a, b) =>
+    (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99));
   if (!state.prop || !labels[state.prop]) state.prop = keys[0];
 
   $("tabs").innerHTML = keys.map(k =>
