@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prop Lab | NFL Player Prop Hit Rates</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c232d;
+    --border: #2a323d;
+    --text: #e6edf3;
+    --muted: #8b97a6;
+    --accent: #3fb950;
+    --hit: #2ea043;
+    --hit-bg: rgba(46, 160, 67, 0.16);
+    --miss: #f85149;
+    --miss-bg: rgba(248, 81, 73, 0.14);
+    --mid-bg: rgba(139, 151, 166, 0.10);
+    --line: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 24px; flex-wrap: wrap;
+    padding: 14px 28px; border-bottom: 1px solid var(--border); background: var(--panel);
+  }
+  .logo { font-size: 20px; font-weight: 800; letter-spacing: -0.3px; }
+  .logo span { color: var(--accent); }
+  .sports { display: flex; gap: 6px; }
+  .sport {
+    padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border);
+    color: var(--muted); font-weight: 600; font-size: 13px; background: none;
+  }
+  .sport.active { background: var(--accent); border-color: var(--accent); color: #04110a; }
+  .sport.soon { opacity: 0.5; cursor: default; }
+  .updated { margin-left: auto; color: var(--muted); font-size: 12px; }
+
+  main { max-width: 1400px; margin: 0 auto; padding: 20px 28px 40px; }
+
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .tab {
+    background: none; border: none; color: var(--muted); font: inherit; font-weight: 600;
+    padding: 10px 14px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .controls input, .controls select {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font: inherit;
+  }
+  .controls input[type=search] { width: 220px; }
+  .toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .toggle button {
+    background: var(--panel); color: var(--muted); border: none; padding: 8px 14px;
+    font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .toggle button.active { background: var(--panel-2); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .count { color: var(--muted); font-size: 12px; margin-left: auto; }
+
+  .table-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 980px; }
+  th {
+    text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px;
+    color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--border);
+    cursor: pointer; user-select: none; white-space: nowrap; position: sticky; top: 0; background: var(--panel);
+  }
+  th:hover { color: var(--text); }
+  th.sorted { color: var(--text); }
+  th.sorted::after { content: " ▼"; font-size: 9px; }
+  th.sorted.asc::after { content: " ▲"; }
+  th.nosort { cursor: default; }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--panel-2); }
+
+  .player { display: flex; align-items: center; gap: 10px; }
+  .headshot {
+    width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: var(--panel-2);
+    flex: none; border: 1px solid var(--border);
+  }
+  .pname { font-weight: 600; }
+  .pmeta { color: var(--muted); font-size: 12px; }
+
+  .line-input {
+    width: 70px; background: var(--bg); color: var(--line); font: inherit; font-weight: 700;
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; text-align: center;
+  }
+  .line-input.custom { border-color: var(--line); }
+
+  .rate {
+    display: inline-block; min-width: 62px; text-align: center; padding: 4px 8px;
+    border-radius: 6px; font-weight: 700; font-variant-numeric: tabular-nums; background: var(--mid-bg);
+  }
+  .rate small { display: block; font-weight: 500; font-size: 10px; color: var(--muted); }
+  .rate.hot { background: var(--hit-bg); color: #56d364; }
+  .rate.cold { background: var(--miss-bg); color: #ff7b72; }
+  .rate.none { color: var(--muted); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .spark { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 34px; width: 150px; }
+  .spark .bar { flex: 1; border-radius: 2px 2px 0 0; min-height: 2px; }
+  .spark .bar.hit { background: var(--hit); }
+  .spark .bar.miss { background: var(--miss); }
+  .spark .mark { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); pointer-events: none; }
+
+  .note { color: var(--muted); font-size: 12px; margin-top: 12px; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+
+  footer {
+    max-width: 1400px; margin: 0 auto; padding: 0 28px 30px; color: var(--muted); font-size: 12px;
+  }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Prop<span>Lab</span></div>
+  <div class="sports">
+    <button class="sport active">NFL</button>
+    <button class="sport soon" title="Coming soon">NBA · soon</button>
+  </div>
+  <div class="updated" id="updated">Loading…</div>
+</header>
+
+<main>
+  <nav class="tabs" id="tabs"></nav>
+
+  <div class="controls">
+    <input type="search" id="search" placeholder="Search player…">
+    <select id="team"><option value="">All teams</option></select>
+    <select id="pos"><option value="">All positions</option></select>
+    <select id="min">
+      <option value="0">Any L10 hit rate</option>
+      <option value="60">L10 ≥ 60%</option>
+      <option value="70">L10 ≥ 70%</option>
+      <option value="80">L10 ≥ 80%</option>
+    </select>
+    <div class="toggle" id="side">
+      <button data-side="over" class="active">Over</button>
+      <button data-side="under">Under</button>
+    </div>
+    <span class="count" id="count"></span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th data-sort="name">Player</th>
+          <th data-sort="line">Line</th>
+          <th data-sort="l5">L5</th>
+          <th data-sort="l10">L10</th>
+          <th data-sort="season">Season</th>
+          <th data-sort="home">Home</th>
+          <th data-sort="away">Away</th>
+          <th data-sort="avg">Avg</th>
+          <th data-sort="l5avg">L5 Avg</th>
+          <th class="nosort">Last 10 games</th>
+        </tr>
+      </thead>
+      <tbody id="rows"><tr><td colspan="10" class="empty">Loading data…</td></tr></tbody>
+    </table>
+  </div>
+
+  <p class="note">
+    Lines are placeholders (each player's typical recent number) until sportsbook lines are added.
+    Click a line to type your own. With your own line, Season/Home/Away (marked *) are worked out
+    from the last 10 games only. Hover a bar to see that game.
+  </p>
+</main>
+
+<footer>
+  For information and entertainment only. Not betting advice. Must be 21+ to bet.
+  If you or someone you know has a gambling problem, call 1-800-GAMBLER.
+  Stats from <a href="https://nflverse.com" target="_blank" rel="noopener">nflverse</a>.
+</footer>
+
+<script>
+const DATA_URL = "data/nfl_hitrates.json";
+
+const state = {
+  data: null,
+  prop: null,
+  side: "over",
+  sortKey: "l10",
+  sortAsc: false,
+  customLines: {},   // "prop|playerId" -> number
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------- math ----------
+function isHit(value, line, side) {
+  return side === "over" ? value > line : value < line;
+}
+
+function rateFrom(values, line, side) {
+  if (!values.length) return null;
+  const hits = values.filter(v => isHit(v, line, side)).length;
+  return { hits, games: values.length, pct: Math.round(1000 * hits / values.length) / 10 };
+}
+
+// Stored rates are for the Over at the default line. With .5 lines there are no pushes,
+// so Under = games - hits.
+function flip(rate, side) {
+  if (!rate) return null;
+  if (side === "over") return rate;
+  const hits = rate.games - rate.hits;
+  return { hits, games: rate.games, pct: Math.round(1000 * hits / rate.games) / 10 };
+}
+
+function mean(values) {
+  return values.length ? Math.round(10 * values.reduce((a, b) => a + b, 0) / values.length) / 10 : null;
+}
+
+function buildRow(player, key) {
+  const prop = player.props[key];
+  const games = prop.games;
+  const values = games.map(g => g.value);
+  const customKey = key + "|" + player.id;
+  const custom = state.customLines[customKey];
+  const line = custom ?? prop.line;
+  const side = state.side;
+
+  let season, home, away, approx = false;
+  if (custom === undefined) {
+    season = flip(prop.hit_rate.season, side);
+    home = flip(prop.hit_rate.home, side);
+    away = flip(prop.hit_rate.away, side);
+  } else {
+    approx = true;
+    season = rateFrom(values, line, side);
+    home = rateFrom(games.filter(g => g.venue === "home").map(g => g.value), line, side);
+    away = rateFrom(games.filter(g => g.venue === "away").map(g => g.value), line, side);
+  }
+
+  return {
+    player, key, prop, games, line, customKey, isCustom: custom !== undefined, approx,
+    l5: rateFrom(values.slice(-5), line, side),
+    l10: rateFrom(values.slice(-10), line, side),
+    season, home, away,
+    avg: prop.avg.season,
+    l5avg: prop.avg.l5,
+  };
+}
+
+// ---------- rendering ----------
+function rateCell(rate, approx) {
+  if (!rate) return `<span class="rate none">–</span>`;
+  const cls = rate.pct >= 70 ? "hot" : rate.pct <= 30 ? "cold" : "";
+  return `<span class="rate ${cls}">${rate.pct.toFixed(0)}%${approx ? "*" : ""}<small>${rate.hits}/${rate.games}</small></span>`;
+}
+
+function sparkline(row) {
+  const vals = row.games.map(g => g.value);
+  const max = Math.max(...vals, row.line * 1.25, 1);
+  const bars = row.games.map(g => {
+    const h = Math.max(4, Math.round(100 * g.value / max));
+    const hit = isHit(g.value, row.line, state.side);
+    const where = g.venue === "home" ? "vs" : g.venue === "away" ? "@" : "vs (neutral)";
+    return `<div class="bar ${hit ? "hit" : "miss"}" style="height:${h}%" title="Wk ${g.week} ${where} ${esc(g.opp)}: ${g.value}"></div>`;
+  }).join("");
+  const markBottom = Math.min(100, 100 * row.line / max);
+  return `<div class="spark">${bars}<div class="mark" style="bottom:${markBottom}%"></div></div>`;
+}
+
+function sortValue(row, key) {
+  switch (key) {
+    case "name": return row.player.name;
+    case "line": return row.line;
+    case "avg": return row.avg ?? -1;
+    case "l5avg": return row.l5avg ?? -1;
+    default: {
+      const r = row[key];
+      return r ? r.pct + r.games / 1000 : -1;   // tie-break: more games ranks higher
+    }
+  }
+}
+
+function render() {
+  const data = state.data;
+  const key = state.prop;
+  const search = $("search").value.trim().toLowerCase();
+  const team = $("team").value;
+  const pos = $("pos").value;
+  const min = Number($("min").value);
+
+  let rows = data.players
+    .filter(p => p.props[key])
+    .filter(p => !search || p.name.toLowerCase().includes(search))
+    .filter(p => !team || p.team === team)
+    .filter(p => !pos || p.position === pos)
+    .map(p => buildRow(p, key))
+    .filter(r => !min || (r.l10 && r.l10.pct >= min));
+
+  rows.sort((a, b) => {
+    const va = sortValue(a, state.sortKey), vb = sortValue(b, state.sortKey);
+    const cmp = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+    return state.sortAsc ? cmp : -cmp;
+  });
+
+  $("count").textContent = `${rows.length} player${rows.length === 1 ? "" : "s"}`;
+
+  document.querySelectorAll("th[data-sort]").forEach(th => {
+    th.classList.toggle("sorted", th.dataset.sort === state.sortKey);
+    th.classList.toggle("asc", th.dataset.sort === state.sortKey && state.sortAsc);
+  });
+
+  if (!rows.length) {
+    $("rows").innerHTML = `<tr><td colspan="10" class="empty">No players match these filters.</td></tr>`;
+    return;
+  }
+
+  $("rows").innerHTML = rows.map(r => {
+    const p = r.player;
+    const img = p.headshot
+      ? `<img class="headshot" src="${esc(p.headshot)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+      : `<div class="headshot"></div>`;
+    return `<tr>
+      <td><div class="player">${img}<div><div class="pname">${esc(p.name)}</div>
+        <div class="pmeta">${esc(p.position)} · ${esc(p.team)} · ${p.games_played} GP</div></div></div></td>
+      <td><input class="line-input ${r.isCustom ? "custom" : ""}" type="number" step="0.5"
+        value="${r.line}" data-key="${esc(r.customKey)}" data-default="${r.prop.line}" title="Type your own line"></td>
+      <td>${rateCell(r.l5)}</td>
+      <td>${rateCell(r.l10)}</td>
+      <td>${rateCell(r.season, r.approx)}</td>
+      <td>${rateCell(r.home, r.approx)}</td>
+      <td>${rateCell(r.away, r.approx)}</td>
+      <td class="num">${r.avg ?? "–"}</td>
+      <td class="num">${r.l5avg ?? "–"}</td>
+      <td>${sparkline(r)}</td>
+    </tr>`;
+  }).join("");
+}
+
+function renderTabs() {
+  const counts = {};
+  const labels = {};
+  for (const p of state.data.players) {
+    for (const [k, v] of Object.entries(p.props)) {
+      counts[k] = (counts[k] || 0) + 1;
+      labels[k] = v.label;
+    }
+  }
+  const keys = Object.keys(labels);
+  if (!state.prop || !labels[state.prop]) state.prop = keys[0];
+
+  $("tabs").innerHTML = keys.map(k =>
+    `<button class="tab ${k === state.prop ? "active" : ""}" data-prop="${k}">${esc(labels[k])}</button>`
+  ).join("");
+}
+
+function fillFilters() {
+  const teams = [...new Set(state.data.players.map(p => p.team))].sort();
+  const positions = [...new Set(state.data.players.map(p => p.position))].sort();
+  $("team").innerHTML += teams.map(t => `<option>${esc(t)}</option>`).join("");
+  $("pos").innerHTML += positions.map(p => `<option>${esc(p)}</option>`).join("");
+}
+
+// ---------- events ----------
+$("tabs").addEventListener("click", e => {
+  const btn = e.target.closest(".tab");
+  if (!btn) return;
+  state.prop = btn.dataset.prop;
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t === btn));
+  render();
+});
+
+$("side").addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  state.side = btn.dataset.side;
+  document.querySelectorAll("#side button").forEach(b => b.classList.toggle("active", b === btn));
+  render();
+});
+
+document.querySelector("thead").addEventListener("click", e => {
+  const th = e.target.closest("th[data-sort]");
+  if (!th) return;
+  const key = th.dataset.sort;
+  if (state.sortKey === key) state.sortAsc = !state.sortAsc;
+  else { state.sortKey = key; state.sortAsc = key === "name"; }
+  render();
+});
+
+["search", "team", "pos", "min"].forEach(id => $(id).addEventListener("input", render));
+
+$("rows").addEventListener("change", e => {
+  const input = e.target.closest(".line-input");
+  if (!input) return;
+  const val = parseFloat(input.value);
+  if (isNaN(val) || val === parseFloat(input.dataset.default)) delete state.customLines[input.dataset.key];
+  else state.customLines[input.dataset.key] = val;
+  render();
+});
+
+// ---------- start ----------
+fetch(DATA_URL, { cache: "no-cache" })
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(data => {
+    state.data = data;
+    $("updated").textContent = `${data.season} season · through Week ${data.through_week} · updated ${data.updated_utc} UTC`;
+    renderTabs();
+    fillFilters();
+    render();
+  })
+  .catch(err => {
+    $("updated").textContent = "";
+    $("rows").innerHTML = `<tr><td colspan="10" class="empty">Couldn't load ${DATA_URL} (${esc(err.message)}).</td></tr>`;
+  });
+</script>
+</body>
+</html>
