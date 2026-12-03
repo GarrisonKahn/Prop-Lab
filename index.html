@@ -580,6 +580,24 @@ function lineCell(r) {
     data-key="${esc(r.customKey)}" data-default="${defaultLine(r.player, r.key)}" title="${tip}">${best}`;
 }
 
+function h2hHtml(row) {
+  const p = row.player, opp = p.next?.opp;
+  if (!opp) return "";
+  const games = (p.h2h || []).filter(g => g.v[row.key] !== undefined);
+  if (!games.length) return `<h4>vs ${esc(opp)}</h4><p class="sub">No games against ${esc(opp)} in the last 3 seasons.</p>`;
+  const vals = games.map(g => g.v[row.key]);
+  const hits = vals.filter(v => isHit(v, row.line, state.side)).length;
+  const chips = games.slice().reverse().map(g => {
+    const other = g.t !== p.team ? ` (w/ ${esc(g.t)})` : "";
+    return `<div class="chip ${isHit(g.v[row.key], row.line, state.side) ? "hit" : "miss"}"><b>${g.v[row.key]}</b><span>${g.s} Wk ${g.w}${other}</span></div>`;
+  }).join("");
+  const warn = games.length < 3 ? " Very small sample, so lean on the Matchup column more." : "";
+  return `<h4>vs ${esc(opp)}: last ${games.length} meeting${games.length > 1 ? "s" : ""}</h4>
+    <p class="sub">${hits} of ${games.length} ${state.side === "over" ? "over" : "under"} ${row.line} · avg ${mean(vals)}.
+      Different seasons can mean different coaches and rosters.${warn}</p>
+    <div class="log" style="margin-bottom:16px">${chips}</div>`;
+}
+
 function booksHtml(row) {
   const L = row.book;
   if (!L) return "";
@@ -643,6 +661,7 @@ function detailHtml(row) {
   return `<tr class="detail"><td colspan="8"><div class="detail-grid">
     <div>
       ${booksHtml(row)}
+      ${h2hHtml(row)}
       <h4>${esc(p.name)}: ${esc(row.prop.label)} game log</h4>
       <p class="sub">Every game this season vs. a line of ${row.line} (${sideWord}). Newest first.</p>
       <div class="log">${log}</div>
