@@ -201,6 +201,7 @@
 
   <div class="controls">
     <input type="search" id="search" placeholder="Search player…">
+    <select id="game"><option value="">All games</option></select>
     <select id="team"><option value="">All teams</option></select>
     <select id="pos"><option value="">All positions</option></select>
     <select id="min">
@@ -555,6 +556,7 @@ function render() {
     .filter(p => p.props[key])
     .filter(p => !search || p.name.toLowerCase().includes(search))
     .filter(p => !team || p.team === team)
+    .filter(p => !$("game").value || gameKey(p) === $("game").value)
     .filter(p => !pos || p.position === pos)
     .filter(p => !$("hasline").checked || bookLine(p, key))
     .map(p => buildRow(p, key))
@@ -611,7 +613,36 @@ function renderTabs() {
     `<button class="tab ${k === state.prop ? "active" : ""}" data-prop="${k}">${esc(labels[k])}</button>`).join("");
 }
 
+// "AWAY@HOME|date" for a player's next game, so both teams share one key
+function gameKey(p) {
+  const n = p.next;
+  if (!n) return "";
+  const home = n.home_team, away = home === p.team ? n.opp : p.team;
+  return `${away}@${home}|${n.date}`;
+}
+
+function gameLabel(p) {
+  const n = p.next;
+  const home = n.home_team, away = home === p.team ? n.opp : p.team;
+  const [y, mo, d] = n.date.split("-").map(Number);
+  const dow = new Date(y, mo - 1, d).toLocaleDateString("en-US", { weekday: "short" });
+  let time = "";
+  if (n.time && n.time.includes(":")) {
+    let [h, m] = n.time.split(":").map(Number);
+    time = ` ${h % 12 || 12}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
+  }
+  return `${away} @ ${home} · ${dow}${time}`;
+}
+
 function fillFilters() {
+  const games = new Map();
+  for (const p of state.data.players) {
+    if (p.next && !games.has(gameKey(p))) games.set(gameKey(p), { label: gameLabel(p), sort: p.next.date + (p.next.time || "") });
+  }
+  $("game").innerHTML += [...games.entries()]
+    .sort((a, b) => a[1].sort.localeCompare(b[1].sort))
+    .map(([k, g]) => `<option value="${esc(k)}">${esc(g.label)}</option>`).join("");
+
   const teams = [...new Set(state.data.players.map(p => p.team))].sort();
   const positions = [...new Set(state.data.players.map(p => p.position))].sort();
   $("team").innerHTML += teams.map(t => `<option>${esc(t)}</option>`).join("");
@@ -644,7 +675,7 @@ document.querySelector("thead").addEventListener("click", e => {
   render();
 });
 
-["search", "team", "pos", "min", "hasline"].forEach(id => $(id).addEventListener("input", render));
+["search", "game", "team", "pos", "min", "hasline"].forEach(id => $(id).addEventListener("input", render));
 
 $("rows").addEventListener("change", e => {
   const input = e.target.closest(".line-input");
