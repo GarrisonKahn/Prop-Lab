@@ -173,6 +173,15 @@
   .delta-up { color: #56d364; font-weight: 700; }
   .delta-down { color: #ff7b72; font-weight: 700; }
   .muted { color: var(--muted); }
+  .line-input.ph { color: var(--muted); font-weight: 500; border-style: dashed; }
+  .best { font-size: 11px; color: var(--muted); margin-top: 3px; white-space: nowrap; }
+  .best b { color: var(--text); }
+  .books { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .book { border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; background: var(--panel); }
+  .book.top { border-color: var(--accent); }
+  .book b { display: block; font-size: 13px; }
+  .book span { color: var(--muted); }
+  label.chk { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
   @media (max-width: 1000px) { .detail-grid { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -204,6 +213,7 @@
       <button data-side="over" class="active">Over</button>
       <button data-side="under">Under</button>
     </div>
+    <label class="chk"><input type="checkbox" id="hasline"> Only players with sportsbook lines</label>
     <span class="count" id="count"></span>
   </div>
 
@@ -233,7 +243,8 @@
     Matchup = next opponent and how that defense ranks against the position for this stat
     (1st = allows the least, 32nd = the most). Green = good for your pick, red = tough.
     Injury tags: <span class="inj out">OUT</span> <span class="inj doubt">D</span> <span class="inj q">Q</span>.
-    Lines are placeholders until sportsbook lines are added. Click a line to type your own.
+    Gold lines are real sportsbook lines (the line most books are using), with the best book for your pick under it.
+    Gray dashed lines are placeholders for players without a posted line. Click any line to type your own.
   </p>
 </main>
 
@@ -241,7 +252,7 @@
   For information and entertainment only. Not betting advice. Must be 21+ to bet.
   If you or someone you know has a gambling problem, call 1-800-GAMBLER.
   Stats from <a href="https://nflverse.com" target="_blank" rel="noopener">nflverse</a>,
-  injuries from <span id="injsrc">ESPN</span>, weather from
+  injuries from <span id="injsrc">ESPN</span>, lines from The Odds API, weather from
   <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>.
 </footer>
 
@@ -256,6 +267,7 @@ const state = {
   sortAsc: false,
   customLines: {},   // "prop|playerId" -> number
   open: null,        // id of the expanded player
+  lines: null,       // sportsbook lines file (may be missing)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -279,14 +291,34 @@ function ordinal(n) {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
+// must match norm_name() in the Python scripts
+function normName(name) {
+  let n = String(name).toLowerCase().replace(/-/g, " ").replace(/[^a-z ]/g, "");
+  n = n.replace(/\b(jr|sr|ii|iii|iv|v)\b/g, "");
+  return n.split(/\s+/).filter(Boolean).join(" ");
+}
+
+// real sportsbook line for this player + prop, if one is posted for an upcoming game
+function bookLine(player, key) {
+  const L = state.lines?.lines?.[key]?.[normName(player.name)];
+  if (!L) return null;
+  if (Date.parse(L.commence) < Date.now() - 4 * 3600e3) return null;   // game already played
+  return L;
+}
+
+const fmtOdds = (p) => p == null ? "" : (p > 0 ? "+" + p : String(p));
+
 // every game for this player + prop: {week, opp, venue, value}
 function gamesFor(player, key) {
   const vals = player.props[key].values;
   return player.log.map((g, i) => ({ week: g.w, opp: g.o, venue: g.v, value: vals[i] }));
 }
 
+function defaultLine(player, key) {
+  return bookLine(player, key)?.consensus ?? player.props[key].line;
+}
 function lineFor(player, key) {
-  return state.customLines[key + "|" + player.id] ?? player.props[key].line;
+  return state.customLines[key + "|" + player.id] ?? defaultLine(player, key);
 }
 
 function buildRow(player, key) {
@@ -296,6 +328,7 @@ function buildRow(player, key) {
   const side = state.side;
   return {
     player, key, prop: player.props[key], games, line,
+    book: bookLine(player, key),
     customKey: key + "|" + player.id,
     isCustom: state.customLines[key + "|" + player.id] !== undefined,
     l5: rateFrom(values.slice(-5), line, side),
@@ -423,6 +456,27 @@ function sortValue(row, key) {
   }
 }
 
+function lineCell(r) {
+  const cls = r.isCustom ? "custom" : r.book ? "" : "ph";
+  const tip = r.book ? "Sportsbook line (most books). Type to try your own." : "Placeholder line (no sportsbook line posted). Type your own.";
+  let best = "";
+  const b = r.book && (state.side === "over" ? r.book.best_over : r.book.best_under);
+  if (b) best = `<div class="best">Best ${state.side === "over" ? "O" : "U"} <b>${b.line}</b> ${esc(b.book)} ${fmtOdds(b.price)}</div>`;
+  return `<input class="line-input ${cls}" type="number" step="0.5" value="${r.line}"
+    data-key="${esc(r.customKey)}" data-default="${defaultLine(r.player, r.key)}" title="${tip}">${best}`;
+}
+
+function booksHtml(row) {
+  const L = row.book;
+  if (!L) return "";
+  const top = state.side === "over" ? L.best_over?.book : L.best_under?.book;
+  const chips = Object.entries(L.books).map(([book, b]) =>
+    `<div class="book ${book === top ? "top" : ""}"><b>${esc(book)} ${b.line ?? ""}</b>
+      <span>O ${fmtOdds(b.over) || "–"} · U ${fmtOdds(b.under) || "–"}</span></div>`).join("");
+  return `<h4>Sportsbook lines</h4><p class="sub">${esc(L.game)}. Blue border = best for your ${state.side}.</p>
+    <div class="books">${chips}</div>`;
+}
+
 // ---------- teammate splits ----------
 function detailHtml(row) {
   const p = row.player;
@@ -474,6 +528,7 @@ function detailHtml(row) {
 
   return `<tr class="detail"><td colspan="11"><div class="detail-grid">
     <div>
+      ${booksHtml(row)}
       <h4>${esc(p.name)}: ${esc(row.prop.label)} game log</h4>
       <p class="sub">Every game this season vs. a line of ${row.line} (${sideWord}). Newest first.</p>
       <div class="log">${log}</div>
@@ -501,6 +556,7 @@ function render() {
     .filter(p => !search || p.name.toLowerCase().includes(search))
     .filter(p => !team || p.team === team)
     .filter(p => !pos || p.position === pos)
+    .filter(p => !$("hasline").checked || bookLine(p, key))
     .map(p => buildRow(p, key))
     .filter(r => !min || (r.l10 && r.l10.pct >= min));
 
@@ -530,8 +586,7 @@ function render() {
     return `<tr class="main ${open ? "open" : ""}" data-id="${esc(p.id)}">
       <td><div class="player"><span class="caret">▶</span>${img}<div><div class="pname">${esc(p.name)}${injuryTag(p.injury)}</div>
         <div class="pmeta">${esc(p.position)} · ${esc(p.team)} · ${p.log.length} GP</div></div></div></td>
-      <td><input class="line-input ${r.isCustom ? "custom" : ""}" type="number" step="0.5"
-        value="${r.line}" data-key="${esc(r.customKey)}" data-default="${r.prop.line}" title="Type your own line"></td>
+      <td>${lineCell(r)}</td>
       <td>${matchupCell(r)}</td>
       <td>${gameCell(r)}</td>
       <td>${rateCell(r.l5)}</td>
@@ -589,7 +644,7 @@ document.querySelector("thead").addEventListener("click", e => {
   render();
 });
 
-["search", "team", "pos", "min"].forEach(id => $(id).addEventListener("input", render));
+["search", "team", "pos", "min", "hasline"].forEach(id => $(id).addEventListener("input", render));
 
 $("rows").addEventListener("change", e => {
   const input = e.target.closest(".line-input");
@@ -610,11 +665,16 @@ $("rows").addEventListener("click", e => {
 });
 
 // ---------- start ----------
+const linesReq = fetch("data/nfl_lines.json", { cache: "no-cache" })
+  .then(r => r.ok ? r.json() : null).catch(() => null);
+
 fetch(DATA_URL, { cache: "no-cache" })
   .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-  .then(data => {
+  .then(async data => {
     state.data = data;
-    $("updated").textContent = `${data.season} season · through Week ${data.through_week} · updated ${data.updated_utc} UTC`;
+    state.lines = await linesReq;
+    $("updated").textContent = `${data.season} season · through Week ${data.through_week} · stats ${data.updated_utc} UTC`
+      + (state.lines ? ` · lines ${state.lines.updated_utc} UTC` : " · no sportsbook lines yet");
     if (data.injury_source) $("injsrc").textContent = data.injury_source;
     if (!data.players[0]?.log) throw new Error("data file is from an older version; run the Update workflow");
     renderTabs();
