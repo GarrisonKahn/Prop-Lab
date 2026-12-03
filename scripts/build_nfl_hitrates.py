@@ -12,6 +12,7 @@ What it works out:
     hit rates from it, so any line someone types in is exact)
   * defense vs. position ranks (1st = allows the least, 32nd = the most)
   * each team's next game, kickoff time and forecast
+  * each player's last few games against his next opponent (last 3 seasons)
   * each team's key players and the weeks they played, so the website can
     show how a player does WITH vs. WITHOUT a teammate
 
@@ -40,6 +41,8 @@ OUTPUT_FILE = Path(__file__).resolve().parent.parent / "data" / "nfl_hitrates.js
 
 MIN_GAMES = 3            # skip players with fewer games than this
 ACTIVE_WITHIN_WEEKS = 3  # only list players who played in the last N weeks
+H2H_SEASONS_BACK = 3     # head-to-head looks back this many past seasons
+H2H_MAX_GAMES = 5        # keep this many most-recent meetings
 TEAMMATE_MIN_USAGE = 3   # teammates need this many (pass att + carries + targets) per game
 
 # prop key: (label, stat columns added together, positions, fixed line or None)
@@ -246,6 +249,36 @@ def load_injuries(season: int, current_week: int, name_to_id: dict) -> tuple[dic
         return {}, ""
 
 
+def load_past_stats(season: int) -> pd.DataFrame:
+    """Previous seasons' weekly stats, used only for head-to-head history."""
+    try:
+        seasons = list(range(season - H2H_SEASONS_BACK, season))
+        past = to_pandas(nfl.load_player_stats(seasons=seasons, summary_level="week"))
+        if "team" not in past.columns and "recent_team" in past.columns:
+            past = past.rename(columns={"recent_team": "team"})
+        return past[past["season_type"].isin(["REG", "POST"])]
+    except Exception as e:
+        print(f"  past seasons unavailable ({e}); skipping head-to-head")
+        return pd.DataFrame()
+
+
+def head_to_head(pid: str, opp: str, current: pd.DataFrame, past: pd.DataFrame, prop_keys: list) -> list:
+    """This player's most recent games against `opp` (this season + past seasons)."""
+    frames = [current[current["opponent_team"] == opp]]
+    if not past.empty:
+        frames.insert(0, past[(past["player_id"] == pid) & (past["opponent_team"] == opp)])
+    games = pd.concat(frames).sort_values(["season", "week"]).tail(H2H_MAX_GAMES)
+    out = []
+    for _, r in games.iterrows():
+        vals = {}
+        for key in prop_keys:
+            cols = PROPS[key][1]
+            if all(c in r.index for c in cols):
+                vals[key] = tidy(sum(0 if pd.isna(r[c]) else r[c] for c in cols))
+        out.append({"s": int(r["season"]), "w": int(r["week"]), "t": r["team"], "v": vals})
+    return out
+
+
 def build_teams(stats: pd.DataFrame, injuries: dict, name_col: str) -> dict:
     """
     For every team: its key skill players and which weeks they played.
@@ -273,7 +306,9 @@ def build_teams(stats: pd.DataFrame, injuries: dict, name_col: str) -> dict:
 
 
 # ---------------------------------------------------------------- main build
-def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int, fetch_extras: bool = True) -> dict:
+def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int, fetch_extras: bool = True,
+          past: pd.DataFrame | None = None) -> dict:
+    past = past if past is not None else pd.DataFrame()
     stats = add_home_away(stats, sched)
     stats = stats[stats["season_type"].isin(["REG", "POST"])]
     stats = stats.sort_values(["player_id", "week"])
@@ -317,6 +352,8 @@ def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int, fetch_extras: b
 
         if props:
             team = games["team"].iloc[-1]
+            nxt = upcoming.get(team)
+            h2h = head_to_head(pid, nxt["opp"], games, past, list(props)) if nxt else []
             players.append({
                 "id": pid,
                 "name": games[name_col].iloc[-1],
@@ -329,6 +366,7 @@ def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int, fetch_extras: b
                 "log": [{"w": int(r.week), "o": r.opponent_team, "v": r.venue if isinstance(r.venue, str) else "n"}
                         for r in games.itertuples()],
                 "props": props,
+                "h2h": h2h,   # recent games vs. next opponent: season, week, his team then, stat values
             })
 
     players.sort(key=lambda p: (p["team"], p["position"], p["name"]))
@@ -353,7 +391,9 @@ def main() -> int:
         print("No games yet this season - nothing to write.")
         return 0
 
-    data = build(stats, sched, season)
+    print("Loading past seasons for head-to-head...")
+    past = load_past_stats(season)
+    data = build(stats, sched, season, past=past)
     OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT_FILE.write_text(json.dumps(data, separators=(",", ":"), default=str))
     print(f"Wrote {len(data['players'])} players through week {data['through_week']} -> {OUTPUT_FILE}")
