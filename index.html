@@ -114,6 +114,15 @@
   .spark .bar.miss { background: var(--miss); }
   .spark .mark { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); pointer-events: none; }
 
+  .mu { display: flex; align-items: center; gap: 8px; }
+  .mu .opp { font-weight: 600; min-width: 58px; }
+  .drank {
+    display: inline-block; min-width: 44px; text-align: center; padding: 3px 7px; border-radius: 6px;
+    font-weight: 700; font-size: 12px; background: var(--mid-bg); font-variant-numeric: tabular-nums;
+  }
+  .drank.easy { background: var(--hit-bg); color: #56d364; }
+  .drank.tough { background: var(--miss-bg); color: #ff7b72; }
+
   .note { color: var(--muted); font-size: 12px; margin-top: 12px; }
   .empty { padding: 40px; text-align: center; color: var(--muted); }
 
@@ -160,6 +169,7 @@
         <tr>
           <th data-sort="name">Player</th>
           <th data-sort="line">Line</th>
+          <th data-sort="matchup" title="Next opponent, and how that defense ranks against this position (32nd = gives up the most)">Matchup</th>
           <th data-sort="l5">L5</th>
           <th data-sort="l10">L10</th>
           <th data-sort="season">Season</th>
@@ -170,11 +180,13 @@
           <th class="nosort">Last 10 games</th>
         </tr>
       </thead>
-      <tbody id="rows"><tr><td colspan="10" class="empty">Loading data…</td></tr></tbody>
+      <tbody id="rows"><tr><td colspan="11" class="empty">Loading data…</td></tr></tbody>
     </table>
   </div>
 
   <p class="note">
+    Matchup shows the next opponent and how that defense ranks against the player's position for this stat
+    (1st = allows the least, 32nd = allows the most). Green = good matchup for your pick, red = tough one.
     Lines are placeholders (each player's typical recent number) until sportsbook lines are added.
     Click a line to type your own. With your own line, Season/Home/Away (marked *) are worked out
     from the last 10 games only. Hover a bar to see that game.
@@ -254,7 +266,38 @@ function buildRow(player, key) {
     season, home, away,
     avg: prop.avg.season,
     l5avg: prop.avg.l5,
+    matchup: findMatchup(player, key),
   };
+}
+
+const POS_NAMES = { QB: "QBs", RB: "RBs", WR: "WRs", TE: "TEs" };
+
+function findMatchup(player, key) {
+  const next = player.next;
+  if (!next) return null;
+  const d = state.data.defense?.[next.opp]?.[player.position]?.[key];
+  return { ...next, avg: d?.avg, rank: d?.rank };
+}
+
+function ordinal(n) {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function matchupCell(row) {
+  const m = row.matchup;
+  if (!m) return `<span class="pmeta">No game</span>`;
+  const where = m.venue === "away" ? "@" : "vs";
+  if (!m.rank) return `<div class="mu"><span class="opp">${where} ${esc(m.opp)}</span></div>`;
+  const n = state.data.num_teams || 32;
+  // Easy matchup (defense gives up a lot) is good for the Over, bad for the Under.
+  const third = Math.floor(n / 3);   // with 32 teams: 1st-10th tough, 23rd-32nd easy
+  let cls = m.rank > n - third ? "easy" : m.rank <= third ? "tough" : "";
+  if (state.side === "under" && cls) cls = cls === "easy" ? "tough" : "easy";
+  const tip = `${m.opp} allows ${m.avg} ${row.prop.label.toLowerCase()} per game to ${POS_NAMES[row.player.position] || row.player.position}: `
+            + `${ordinal(m.rank)} of ${n} (${n}th = gives up the most). Week ${m.week}, ${m.date}.`;
+  return `<div class="mu" title="${esc(tip)}"><span class="opp">${where} ${esc(m.opp)}</span>
+    <span><span class="drank ${cls}">${ordinal(m.rank)}</span><div class="pmeta">${m.avg}/g allowed</div></span></div>`;
 }
 
 // ---------- rendering ----------
@@ -283,6 +326,7 @@ function sortValue(row, key) {
     case "line": return row.line;
     case "avg": return row.avg ?? -1;
     case "l5avg": return row.l5avg ?? -1;
+    case "matchup": return row.matchup?.rank ?? -1;
     default: {
       const r = row[key];
       return r ? r.pct + r.games / 1000 : -1;   // tie-break: more games ranks higher
@@ -320,7 +364,7 @@ function render() {
   });
 
   if (!rows.length) {
-    $("rows").innerHTML = `<tr><td colspan="10" class="empty">No players match these filters.</td></tr>`;
+    $("rows").innerHTML = `<tr><td colspan="11" class="empty">No players match these filters.</td></tr>`;
     return;
   }
 
@@ -334,6 +378,7 @@ function render() {
         <div class="pmeta">${esc(p.position)} · ${esc(p.team)} · ${p.games_played} GP</div></div></div></td>
       <td><input class="line-input ${r.isCustom ? "custom" : ""}" type="number" step="0.5"
         value="${r.line}" data-key="${esc(r.customKey)}" data-default="${r.prop.line}" title="Type your own line"></td>
+      <td>${matchupCell(r)}</td>
       <td>${rateCell(r.l5)}</td>
       <td>${rateCell(r.l10)}</td>
       <td>${rateCell(r.season, r.approx)}</td>
@@ -422,7 +467,7 @@ fetch(DATA_URL, { cache: "no-cache" })
   })
   .catch(err => {
     $("updated").textContent = "";
-    $("rows").innerHTML = `<tr><td colspan="10" class="empty">Couldn't load ${DATA_URL} (${esc(err.message)}).</td></tr>`;
+    $("rows").innerHTML = `<tr><td colspan="11" class="empty">Couldn't load ${DATA_URL} (${esc(err.message)}).</td></tr>`;
   });
 </script>
 </body>
