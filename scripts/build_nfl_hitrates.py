@@ -3,7 +3,8 @@ Prop Lab - NFL hit-rate builder
 --------------------------------
 Pulls this season's weekly NFL player stats from nflverse (free, no API key),
 works out prop hit rates (last 5, last 10, season, home, away) for each player,
-and saves everything to data/nfl_hitrates.json for the website to read.
+ranks every defense by what it allows to each position, finds each team's next
+opponent, and saves everything to data/nfl_hitrates.json for the website to read.
 
 Run locally:   python scripts/build_nfl_hitrates.py
 Run on GitHub: .github/workflows/update-nfl.yml runs it on a schedule.
@@ -93,12 +94,57 @@ def add_home_away(stats: pd.DataFrame, sched: pd.DataFrame) -> pd.DataFrame:
     return stats.merge(keys, on=["season", "week", "team"], how="left")
 
 
+def defense_vs_position(stats: pd.DataFrame) -> dict:
+    """
+    For every defense: how much it allows per game to each position for each prop,
+    plus a rank. Rank 1 = allows the LEAST (toughest), last = allows the MOST (easiest).
+    Result looks like: {"BUF": {"WR": {"rec_yds": {"avg": 142.3, "rank": 12}, ...}, ...}, ...}
+    """
+    games_per_def = stats.groupby("opponent_team")["week"].nunique()
+    out: dict = {}
+    for key, (label, cols, positions, _) in PROPS.items():
+        if not all(c in stats.columns for c in cols):
+            continue
+        s = stats[stats["position"].isin(positions)]
+        s = s.assign(value=s[cols].fillna(0).sum(axis=1))
+        totals = (s.groupby(["opponent_team", "position"])["value"].sum()
+                   .unstack(fill_value=0)
+                   .reindex(games_per_def.index, fill_value=0))
+        for pos in positions:
+            if pos not in totals.columns:
+                continue
+            per_game = totals[pos] / games_per_def
+            ranks = per_game.rank(method="min", ascending=True)
+            for team, val in per_game.items():
+                out.setdefault(team, {}).setdefault(pos, {})[key] = {
+                    "avg": round(float(val), 1), "rank": int(ranks[team])}
+    return out
+
+
+def next_games(sched: pd.DataFrame, latest_week: int) -> dict:
+    """Each team's next game that hasn't been played yet."""
+    if "home_score" in sched.columns:
+        upcoming = sched[sched["home_score"].isna()]
+    else:
+        upcoming = sched[sched["week"] > latest_week]
+    nxt: dict = {}
+    for r in upcoming.sort_values("week").itertuples():
+        neutral = getattr(r, "location", "") == "Neutral"
+        for team, opp, venue in [(r.home_team, r.away_team, "home"), (r.away_team, r.home_team, "away")]:
+            if team not in nxt:
+                nxt[team] = {"week": int(r.week), "opp": opp,
+                             "venue": "neutral" if neutral else venue, "date": str(r.gameday)}
+    return nxt
+
+
 def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int) -> dict:
     stats = add_home_away(stats, sched)
     stats = stats[stats["season_type"].isin(["REG", "POST"])]
     stats = stats.sort_values(["player_id", "week"])
 
     latest_week = int(stats["week"].max())
+    defense = defense_vs_position(stats)
+    upcoming = next_games(sched, latest_week)
     name_col = "player_display_name" if "player_display_name" in stats.columns else "player_name"
 
     players = []
@@ -148,6 +194,7 @@ def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int) -> dict:
                 "position": pos,
                 "games_played": len(games),
                 "headshot": games["headshot_url"].iloc[-1] if "headshot_url" in games.columns else None,
+                "next": upcoming.get(games["team"].iloc[-1]),
                 "props": props,
             })
 
@@ -157,6 +204,8 @@ def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int) -> dict:
         "season": season,
         "through_week": latest_week,
         "source": "nflverse (nflverse.com)",
+        "num_teams": len(defense),
+        "defense": defense,
         "players": players,
     }
 
