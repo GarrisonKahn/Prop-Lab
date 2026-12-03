@@ -40,7 +40,7 @@ import nflreadpy as nfl
 OUTPUT_FILE = Path(__file__).resolve().parent.parent / "data" / "nfl_hitrates.json"
 
 MIN_GAMES = 3            # skip players with fewer games than this
-ACTIVE_WITHIN_WEEKS = 3  # only list players who played in the last N weeks
+ACTIVE_WITHIN_WEEKS = 6  # list players who played in the last N weeks (keeps injured starters visible)
 H2H_SEASONS_BACK = 3     # head-to-head looks back this many past seasons
 H2H_MAX_GAMES = 5        # keep this many most-recent meetings
 TEAMMATE_MIN_USAGE = 3   # teammates need this many (pass att + carries + targets) per game
