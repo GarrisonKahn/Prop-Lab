@@ -1,25 +1,34 @@
 """
-Prop Lab - NFL hit-rate builder
---------------------------------
-Pulls this season's weekly NFL player stats from nflverse (free, no API key),
-works out prop hit rates (last 5, last 10, season, home, away) for each player,
-ranks every defense by what it allows to each position, finds each team's next
-opponent, and saves everything to data/nfl_hitrates.json for the website to read.
+Prop Lab - NFL data builder
+---------------------------
+Builds data/nfl_hitrates.json for the website. Everything here is free:
+
+  * Player game logs + schedules ... nflverse (no API key)
+  * Injury report ................... ESPN's public injury feed (falls back to nflverse)
+  * Game-day weather ................ Open-Meteo (no API key)
+
+What it works out:
+  * every player's full season game log for each prop (the website computes
+    hit rates from it, so any line someone types in is exact)
+  * defense vs. position ranks (1st = allows the least, 32nd = the most)
+  * each team's next game, kickoff time and forecast
+  * each team's key players and the weeks they played, so the website can
+    show how a player does WITH vs. WITHOUT a teammate
 
 Run locally:   python scripts/build_nfl_hitrates.py
 Run on GitHub: .github/workflows/update-nfl.yml runs it on a schedule.
 
 LINES: until real sportsbook lines are added, each player gets a placeholder
-line (their last-10 median rounded to the nearest .5 above it). The JSON also
-stores each player's game-by-game values, so the website can re-check the hit
-rate against any line someone types in.
+line (their last-10 median rounded to the next .5).
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 import sys
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,8 +39,8 @@ import nflreadpy as nfl
 OUTPUT_FILE = Path(__file__).resolve().parent.parent / "data" / "nfl_hitrates.json"
 
 MIN_GAMES = 3            # skip players with fewer games than this
-ACTIVE_WITHIN_WEEKS = 3  # only keep players who played in the last N weeks
-RECENT_GAMES_SAVED = 10  # how many recent games to store for the site
+ACTIVE_WITHIN_WEEKS = 3  # only list players who played in the last N weeks
+TEAMMATE_MIN_USAGE = 3   # teammates need this many (pass att + carries + targets) per game
 
 # prop key: (label, stat columns added together, positions, fixed line or None)
 PROPS = {
@@ -47,6 +56,20 @@ PROPS = {
     "anytime_td":   ("Anytime TD (rush/rec)",  ["rushing_tds", "receiving_tds"],      ["RB", "WR", "TE"], 0.5),
 }
 
+ESPN_INJURIES_URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/injuries"
+
+# Stadium locations by home team (for weather). Indoor / roofed stadiums are skipped.
+STADIUMS = {
+    "BAL": (39.278, -76.623), "BUF": (42.774, -78.787), "CAR": (35.226, -80.853),
+    "CHI": (41.862, -87.617), "CIN": (39.095, -84.516), "CLE": (41.506, -81.700),
+    "DEN": (39.744, -105.020), "GB": (44.501, -88.062), "JAX": (30.324, -81.637),
+    "KC": (39.049, -94.484), "MIA": (25.958, -80.239), "NE": (42.091, -71.264),
+    "NYG": (40.814, -74.074), "NYJ": (40.814, -74.074), "PHI": (39.901, -75.168),
+    "PIT": (40.447, -80.016), "SF": (37.403, -121.970), "SEA": (47.595, -122.332),
+    "TB": (27.976, -82.503), "TEN": (36.166, -86.771), "WAS": (38.908, -76.865),
+}
+INDOOR_TEAMS = {"ARI", "ATL", "DAL", "DET", "HOU", "IND", "LV", "LAC", "LA", "LAR", "MIN", "NO"}
+
 
 # ---------------------------------------------------------------- helpers
 def to_pandas(df) -> pd.DataFrame:
@@ -54,43 +77,48 @@ def to_pandas(df) -> pd.DataFrame:
     return df.to_pandas() if hasattr(df, "to_pandas") else pd.DataFrame(df)
 
 
+def fetch_json(url: str, timeout: int = 20):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (PropLab data bot)"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def norm_name(name: str) -> str:
+    """'D.J. Moore Jr.' -> 'dj moore' so names match across sources."""
+    n = re.sub(r"[^a-z ]", "", str(name).lower().replace("-", " "))
+    n = re.sub(r"\b(jr|sr|ii|iii|iv|v)\b", "", n)
+    return " ".join(n.split())
+
+
 def placeholder_line(values: list[float]) -> float:
     """Typical-looking line: median of the values, bumped to the next .5."""
-    med = float(pd.Series(values).median())
-    return math.floor(med) + 0.5
+    return math.floor(float(pd.Series(values).median())) + 0.5
 
 
-def hit_rate(values: list[float], line: float) -> dict | None:
-    if not values:
-        return None
-    hits = sum(v > line for v in values)
-    return {"hits": hits, "games": len(values), "pct": round(100 * hits / len(values), 1)}
+def tidy(v: float):
+    """Store 12.0 as 12 to keep the file small."""
+    v = float(v)
+    return int(v) if v.is_integer() else round(v, 1)
 
 
-def avg(values: list[float]) -> float | None:
-    return round(sum(values) / len(values), 1) if values else None
-
-
-# ---------------------------------------------------------------- main
+# ---------------------------------------------------------------- data pieces
 def load_data(season: int) -> tuple[pd.DataFrame, pd.DataFrame]:
     stats = to_pandas(nfl.load_player_stats(seasons=[season], summary_level="week"))
     sched = to_pandas(nfl.load_schedules(seasons=[season]))
+    if "team" not in stats.columns and "recent_team" in stats.columns:
+        stats = stats.rename(columns={"recent_team": "team"})
     return stats, sched
 
 
 def add_home_away(stats: pd.DataFrame, sched: pd.DataFrame) -> pd.DataFrame:
     """Tag every player-game as home, away or neutral."""
-    if "team" not in stats.columns and "recent_team" in stats.columns:
-        stats = stats.rename(columns={"recent_team": "team"})
-
     sched = sched.copy()
     neutral = sched.get("location", pd.Series("", index=sched.index)).eq("Neutral")
-    home = sched.assign(team=sched["home_team"], venue="home")
-    away = sched.assign(team=sched["away_team"], venue="away")
-    home.loc[neutral, "venue"] = "neutral"
-    away.loc[neutral, "venue"] = "neutral"
-    keys = pd.concat([home, away])[["season", "week", "team", "venue", "gameday", "roof"]]
-
+    home = sched.assign(team=sched["home_team"], venue="h")
+    away = sched.assign(team=sched["away_team"], venue="a")
+    home.loc[neutral, "venue"] = "n"
+    away.loc[neutral, "venue"] = "n"
+    keys = pd.concat([home, away])[["season", "week", "team", "venue"]]
     return stats.merge(keys, on=["season", "week", "team"], how="left")
 
 
@@ -98,7 +126,6 @@ def defense_vs_position(stats: pd.DataFrame) -> dict:
     """
     For every defense: how much it allows per game to each position for each prop,
     plus a rank. Rank 1 = allows the LEAST (toughest), last = allows the MOST (easiest).
-    Result looks like: {"BUF": {"WR": {"rec_yds": {"avg": 142.3, "rank": 12}, ...}, ...}, ...}
     """
     games_per_def = stats.groupby("opponent_team")["week"].nunique()
     out: dict = {}
@@ -128,24 +155,148 @@ def next_games(sched: pd.DataFrame, latest_week: int) -> dict:
     else:
         upcoming = sched[sched["week"] > latest_week]
     nxt: dict = {}
-    for r in upcoming.sort_values("week").itertuples():
+    for r in upcoming.sort_values(["week", "gameday"]).itertuples():
         neutral = getattr(r, "location", "") == "Neutral"
+        game = {"week": int(r.week), "date": str(r.gameday), "time": str(getattr(r, "gametime", "") or ""),
+                "home_team": r.home_team, "neutral": bool(neutral),
+                "roof": str(getattr(r, "roof", "") or "")}
         for team, opp, venue in [(r.home_team, r.away_team, "home"), (r.away_team, r.home_team, "away")]:
             if team not in nxt:
-                nxt[team] = {"week": int(r.week), "opp": opp,
-                             "venue": "neutral" if neutral else venue, "date": str(r.gameday)}
+                nxt[team] = {**game, "opp": opp, "venue": "neutral" if neutral else venue}
     return nxt
 
 
-def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int) -> dict:
+def game_weather(game: dict) -> dict | None:
+    """Forecast at kickoff from Open-Meteo. Returns None if not available yet."""
+    home = game["home_team"]
+    if game["neutral"]:
+        return None
+    if home in INDOOR_TEAMS or game["roof"] in ("dome", "closed"):
+        return {"indoors": True}
+    if home not in STADIUMS:
+        return None
+    lat, lon = STADIUMS[home]
+    date = game["date"]
+    try:
+        kick_hour = int(game["time"].split(":")[0]) if game["time"] else 13
+    except ValueError:
+        kick_hour = 13
+    url = ("https://api.open-meteo.com/v1/forecast"
+           f"?latitude={lat}&longitude={lon}"
+           "&hourly=temperature_2m,precipitation_probability,wind_speed_10m,weather_code"
+           "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FNew_York"
+           f"&start_date={date}&end_date={date}")
+    data = fetch_json(url)
+    hourly = data["hourly"]
+    i = min(kick_hour, len(hourly["time"]) - 1)
+    return {
+        "temp": round(hourly["temperature_2m"][i]),
+        "wind": round(hourly["wind_speed_10m"][i]),
+        "rain": hourly["precipitation_probability"][i],
+        "code": hourly["weather_code"][i],
+    }
+
+
+def add_weather(upcoming: dict) -> None:
+    done: dict = {}
+    for team, game in upcoming.items():
+        key = (game["home_team"], game["date"])
+        if key not in done:
+            try:
+                done[key] = game_weather(game)
+            except Exception as e:  # forecast too far out, site down, etc.
+                print(f"  weather skipped for {key}: {e}")
+                done[key] = None
+        game["weather"] = done[key]
+
+
+def load_injuries(season: int, current_week: int, name_to_id: dict) -> tuple[dict, str]:
+    """
+    Current injury statuses keyed by player_id.
+    Tries ESPN first (updates daily); if that fails, uses nflverse's official reports.
+    """
+    out: dict = {}
+    try:
+        data = fetch_json(ESPN_INJURIES_URL)
+        for team_block in data.get("injuries", []):
+            for item in team_block.get("injuries", []):
+                ath = item.get("athlete") or {}
+                status = item.get("status") or (item.get("type") or {}).get("description")
+                pid = name_to_id.get(norm_name(ath.get("displayName", "")))
+                if pid and status:
+                    details = item.get("details") or {}
+                    out[pid] = {"status": status,
+                                "detail": details.get("type") or item.get("shortComment", "")[:80]}
+        if out:
+            return out, "ESPN"
+    except Exception as e:
+        print(f"  ESPN injuries unavailable ({e}); trying nflverse")
+
+    try:
+        inj = to_pandas(nfl.load_injuries(seasons=[season]))
+        inj = inj[inj["week"] >= current_week]
+        for r in inj.itertuples():
+            status = getattr(r, "report_status", None)
+            if isinstance(status, str) and status:
+                out[r.gsis_id] = {"status": status,
+                                  "detail": getattr(r, "report_primary_injury", "") or ""}
+        return out, "NFL injury report (nflverse)"
+    except Exception as e:
+        print(f"  nflverse injuries unavailable ({e})")
+        return {}, ""
+
+
+def build_teams(stats: pd.DataFrame, injuries: dict, name_col: str) -> dict:
+    """
+    For every team: its key skill players and which weeks they played.
+    The website uses this for WITH vs. WITHOUT teammate splits.
+    Includes players who are hurt now (so you can see life without them).
+    """
+    s = stats.copy()
+    for c in ("attempts", "carries", "targets"):
+        if c not in s.columns:
+            s[c] = 0
+    s["touches"] = s[["attempts", "carries", "targets"]].fillna(0).sum(axis=1)
+
+    teams: dict = {}
+    for (team, pid), g in s[s["position"].isin(["QB", "RB", "WR", "TE"])].groupby(["team", "player_id"]):
+        hurt = pid in injuries
+        if len(g) < 2 or (g["touches"].mean() < TEAMMATE_MIN_USAGE and not hurt):
+            continue   # skip bench players, but always keep injured ones
+        entry = {"n": g[name_col].iloc[-1], "p": g["position"].iloc[-1],
+                 "w": sorted(int(w) for w in g["week"].unique()),
+                 "u": round(float(g["touches"].mean()), 1)}
+        if pid in injuries:
+            entry["inj"] = injuries[pid]
+        teams.setdefault(team, {})[pid] = entry
+    return teams
+
+
+# ---------------------------------------------------------------- main build
+def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int, fetch_extras: bool = True) -> dict:
     stats = add_home_away(stats, sched)
     stats = stats[stats["season_type"].isin(["REG", "POST"])]
     stats = stats.sort_values(["player_id", "week"])
 
     latest_week = int(stats["week"].max())
+    name_col = "player_display_name" if "player_display_name" in stats.columns else "player_name"
+
     defense = defense_vs_position(stats)
     upcoming = next_games(sched, latest_week)
-    name_col = "player_display_name" if "player_display_name" in stats.columns else "player_name"
+
+    # most recent team for each player, and a name -> id lookup for matching injury names
+    last_rows = stats.groupby("player_id").tail(1)
+    name_to_id = {norm_name(n): pid for n, pid in zip(last_rows[name_col], last_rows["player_id"])}
+
+    injuries, injury_source = ({}, "")
+    if fetch_extras:
+        print("Fetching injuries...")
+        injuries, injury_source = load_injuries(season, latest_week + 1, name_to_id)
+        print(f"  {len(injuries)} injured players ({injury_source or 'none'})")
+        print("Fetching weather...")
+        add_weather(upcoming)
+
+    teams = build_teams(stats, injuries, name_col)
 
     players = []
     for pid, games in stats.groupby("player_id"):
@@ -157,44 +308,26 @@ def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int) -> dict:
         for key, (label, cols, positions, fixed_line) in PROPS.items():
             if pos not in positions or not all(c in games.columns for c in cols):
                 continue
-            g = games.assign(value=games[cols].fillna(0).sum(axis=1))
-            all_vals = g["value"].tolist()
-            if sum(all_vals) == 0:      # e.g. a TE who never ran the ball
+            values = games[cols].fillna(0).sum(axis=1).tolist()
+            if sum(values) == 0:      # e.g. a TE who never ran the ball
                 continue
-
-            line = fixed_line if fixed_line is not None else placeholder_line(all_vals[-10:])
-            home_vals = g.loc[g["venue"] == "home", "value"].tolist()
-            away_vals = g.loc[g["venue"] == "away", "value"].tolist()
-
-            props[key] = {
-                "label": label,
-                "line": line,
-                "line_is_placeholder": fixed_line is None,
-                "avg": {"season": avg(all_vals), "l5": avg(all_vals[-5:]),
-                        "home": avg(home_vals), "away": avg(away_vals)},
-                "hit_rate": {
-                    "l5": hit_rate(all_vals[-5:], line),
-                    "l10": hit_rate(all_vals[-10:], line),
-                    "season": hit_rate(all_vals, line),
-                    "home": hit_rate(home_vals, line),
-                    "away": hit_rate(away_vals, line),
-                },
-                "games": [
-                    {"week": int(r.week), "opp": r.opponent_team, "venue": r.venue,
-                     "value": float(r.value)}
-                    for r in g.tail(RECENT_GAMES_SAVED).itertuples()
-                ],
-            }
+            line = fixed_line if fixed_line is not None else placeholder_line(values[-10:])
+            props[key] = {"label": label, "line": line, "ph": fixed_line is None,
+                          "values": [tidy(v) for v in values]}
 
         if props:
+            team = games["team"].iloc[-1]
             players.append({
                 "id": pid,
                 "name": games[name_col].iloc[-1],
-                "team": games["team"].iloc[-1],
+                "team": team,
                 "position": pos,
-                "games_played": len(games),
                 "headshot": games["headshot_url"].iloc[-1] if "headshot_url" in games.columns else None,
-                "next": upcoming.get(games["team"].iloc[-1]),
+                "injury": injuries.get(pid),
+                "next": upcoming.get(team),
+                # one entry per game: week, opponent, h/a/n (home, away, neutral)
+                "log": [{"w": int(r.week), "o": r.opponent_team, "v": r.venue if isinstance(r.venue, str) else "n"}
+                        for r in games.itertuples()],
                 "props": props,
             })
 
@@ -204,8 +337,10 @@ def build(stats: pd.DataFrame, sched: pd.DataFrame, season: int) -> dict:
         "season": season,
         "through_week": latest_week,
         "source": "nflverse (nflverse.com)",
+        "injury_source": injury_source,
         "num_teams": len(defense),
         "defense": defense,
+        "teams": teams,
         "players": players,
     }
 
