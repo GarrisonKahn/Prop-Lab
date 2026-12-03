@@ -392,13 +392,20 @@ function projection(row) {
   // teammates who are out now: use how he did without them (half strength)
   const last5 = new Set(games.slice(-5).map(g => g.week));
   for (const [id, t] of Object.entries(state.data.teams?.[p.team] || {})) {
-    if (id === p.id || !isOut(t.inj)) continue;
+    if (id === p.id) continue;
     const weeks = new Set(t.w);
     const without = games.filter(g => !weeks.has(g.week)), withG = games.filter(g => weeks.has(g.week));
     const missedRecent = [...last5].filter(w => !weeks.has(w)).length;
-    if (without.length < 2 || !withG.length || missedRecent >= 3) continue;   // too few games, or already in recent form
-    const a = metric(without), b = metric(withG);
-    if (b > 0) apply(`${t.n} out (${without.length} games without him)`, clamp(1 + 0.5 * (a / b - 1), 0.85, 1.25));
+    if (isOut(t.inj)) {
+      // teammate is out this week: use how he did without him
+      if (without.length < 2 || !withG.length || missedRecent >= 3) continue;   // too few games, or already in recent form
+      const a = metric(without), b = metric(withG);
+      if (b > 0) apply(`${t.n} out (${without.length} games without him)`, clamp(1 + 0.5 * (a / b - 1), 0.85, 1.25));
+    } else if (missedRecent >= 2 && withG.length >= 2 && isComingBack(t)) {
+      // teammate missed recent games but is back: recent form is inflated, so pull it back toward his games WITH him
+      const a = metric(withG), b = metric(games.filter(g => last5.has(g.week) && !weeks.has(g.week)));
+      if (b > 0) apply(`${t.n} expected back (missed ${missedRecent} of his last 5 games)`, clamp(1 + 0.6 * (a / b - 1), 0.6, 1.15));
+    }
   }
 
   // weather: wind and heavy rain hurt passing and catching
@@ -423,6 +430,18 @@ function projection(row) {
   }
   parts.push({ label: "Projection", value: fmt(value) });
   return { value, edge, isTD, parts, fmt };
+}
+
+// a teammate who has been out is "coming back" if he's listed as questionable/day-to-day,
+// or a sportsbook has posted a prop for him this week (books don't post props for inactive players)
+function isComingBack(t) {
+  const s = (t.inj?.status || "").toLowerCase();
+  if (s.includes("question") || s.includes("day")) return true;
+  const n = normName(t.n);
+  return Object.values(state.lines?.lines || {}).some(props => {
+    const L = props[n];
+    return L && Date.parse(L.commence) > Date.now() - 4 * 3600e3;
+  });
 }
 
 function projCell(row) {
